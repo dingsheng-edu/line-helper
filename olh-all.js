@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.65', VERSION_DATE = '2026/11/28';
+  var VERSION = '1.66', VERSION_DATE = '2026/12/02';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -1602,7 +1602,8 @@
   var NAME_HEADERS = ['姓名', '學生姓名', '學生', '名字', '中文姓名'];
   var MSG_HEADERS = ['訊息', '訊息內容', '內容', '要發的訊息', '通知內容'];
 
-  function parseText(text) {
+  /* 像不像姓名：2～6 個中文字，可以有「?」（難字）和最後的「(學校)」；例如 莊?瑋、陳武陵彥安、林品妤(中山) */
+  var LOOKS_NAME = /^(?=.*[\u4e00-\u9fff])[\u4e00-\u9fff?？]{2,6}(?:[（(][^()（）]{1,6}[)）])?$/;  function parseText(text) {
     var lines = text.replace(/\r/g, '').split('\n').filter(function (l) { return l.trim(); });
     var sep = lines.some(function (l) { return l.indexOf('\t') >= 0; }) ? '\t' : ',';
     return lines.map(function (l) { return l.split(sep).map(function (s) { return s.replace(/^"|"$/g, '').trim(); }); });
@@ -1623,7 +1624,7 @@
       /* 沒有「姓名」標題：自己找最像姓名（2～4 個中文字）的那一欄 */
       var best = 0, bestN = -1, width = Math.max.apply(null, rows.slice(0, 40).map(function (r) { return (r || []).length; }));
       for (var cc = 0; cc < width; cc++) {
-        var n = rows.slice(0, 40).filter(function (r) { return /^[\u4e00-\u9fff]{2,4}$/.test(String((r || [])[cc] || '').trim()); }).length;
+        var n = rows.slice(0, 40).filter(function (r) { return LOOKS_NAME.test(String((r || [])[cc] || '').trim()); }).length;
         if (n > bestN) { bestN = n; best = cc; }
       }
       headers = []; headers[best] = '姓名'; nameCol = best; hr = -1; var guessed = bestN > 0;
@@ -1637,7 +1638,7 @@
       rec.__name = String(row[nameCol] || '').replace(/\s+/g, '');
       rec.__row = i + 1;
       if (!any || !rec.__name || NAME_HEADERS.indexOf(rec.__name) >= 0) continue;
-      if (guessed && !/^[\u4e00-\u9fff]{2,4}$/.test(rec.__name)) continue;   /* 自己判讀姓名時，不像姓名的列（標題、備註）跳過 */
+      if (guessed && !LOOKS_NAME.test(rec.__name)) continue;   /* 自己判讀姓名時，不像姓名的列（標題、備註）跳過 */
       records.push(rec);
     }
     var msgHeader = MSG_HEADERS.filter(function (h) { return headers.indexOf(h) >= 0; })[0] || '';
