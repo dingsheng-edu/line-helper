@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.68', VERSION_DATE = '2026/12/15';
+  var VERSION = '1.69', VERSION_DATE = '2026/12/15';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -1467,7 +1467,7 @@
      不把「?」當成任何字、不猜真名、訊息裡也不換字。下面用到 hasQ 的「猜字」程式都不會再跑。 */
   function hasQ(n) { return false; }
   /* 管理者指定「一定要操作人員自己選 LINE」的學生（存的是姓名的雜湊碼，程式裡不放姓名）：所有 LINE 都先不勾 */
-  var MUST_PICK = ['1krrhvx', '1p3ys7y'];
+  var MUST_PICK = ['1krrhvx', '1p3ys7y', '1d9m6ui', '14p94se', 'xkhtcp', '18nrnuc', '1fpj78y', '1an7oyk', 'o6sc15', '1v7dsn8', 'an2o01', 'j68vof', '1w2ihsk', 'dkm0e5', '1y8j1sn', '1896zb9', 'opqov3', '1gihadq', '5nithx', 'rx828n', '1nrmmd3', '1mh3d25', '16u6zyd', 'af9gdk', '1bqyixu', '7z6a24', '1stc2g9', '1tvjpnw', '1yh8fna'];
   function mustPick(n) { var x = 0x811c9dc5; for (var i = 0; i < n.length; i++) { x ^= n.charCodeAt(i); x = Math.imul(x, 16777619) >>> 0; } return MUST_PICK.indexOf(x.toString(36)) >= 0; }
   /* 半形「?」和全形「？」當成一樣（字數一樣，位置不會跑掉） */
   function qn(s) { return String(s).replace(/？/g, '?'); }
@@ -1734,7 +1734,8 @@
       var list;
       /* 指定要自己選的學生：名單上夾了年級（例如「姓＋國一＋名」），用真名去找 LINE、訊息裡也用真名 */
       var orig = n, pickN = mustPick(n);
-      if (pickN) n = n.replace(/^(.)[國高小][一二三四五六](..)$/, '$1$2');
+      if (pickN) n = n.replace(/^(.)[國高小][一二三四五六](..)$/, '$1$2')
+        .replace(new RegExp('^(.)(?:' + SCHOOLS + ')(..)$'), '$1$2').replace(new RegExp('^(...)(?:' + SCHOOLS + ')$'), '$1');
       if (n !== orig && msg.text.indexOf(orig) >= 0) {
         msg.text = msg.text.split(orig).join(n); item.text = msg.text;
         key = key.split(orig).join(n); item.key = key; item.realName = n;
