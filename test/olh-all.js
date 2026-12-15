@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.67', VERSION_DATE = '2026/12/09';
+  var VERSION = '1.68', VERSION_DATE = '2026/12/15';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -1466,6 +1466,9 @@
   /* 2026/11/10 起：「?」照字面比對（使用者已把 LINE 後台名稱也改成有「?」，例如「116新興莊?瑋…」），
      不把「?」當成任何字、不猜真名、訊息裡也不換字。下面用到 hasQ 的「猜字」程式都不會再跑。 */
   function hasQ(n) { return false; }
+  /* 管理者指定「一定要操作人員自己選 LINE」的學生（存的是姓名的雜湊碼，程式裡不放姓名）：所有 LINE 都先不勾 */
+  var MUST_PICK = ['1krrhvx'];
+  function mustPick(n) { var x = 0x811c9dc5; for (var i = 0; i < n.length; i++) { x ^= n.charCodeAt(i); x = Math.imul(x, 16777619) >>> 0; } return MUST_PICK.indexOf(x.toString(36)) >= 0; }
   /* 半形「?」和全形「？」當成一樣（字數一樣，位置不會跑掉） */
   function qn(s) { return String(s).replace(/？/g, '?'); }
   /* ========== 發不出去的學生存成 Excel（姓名、訊息），方便另外補發 ==========
@@ -1762,6 +1765,8 @@
       }
       var ambiguous = Object.keys(prefixes).length > 1;
       if (ambiguous) item.warn.push('找到的 LINE 看起來不是同一家人（名稱前面不一樣），請確認後再勾');
+      var pick = mustPick(n) && mine.length > 0;
+      if (pick) { item.mustPick = true; item.warn.push('這位有好幾個 LINE，請操作人員自己勾選要發給哪一個（都先不勾）'); }
       if (others.length) item.warn.push('另有 ' + others.length + ' 個 LINE 只有本名相符，已排除');
       if (msg.missing.length) item.warn.push('「' + msg.missing.join('、') + '」是空的，這位不會發');
       if (!msg.text.trim() && !msg.missing.length && !photos.length) item.warn.push('訊息是空的，這位不會發');
@@ -1778,7 +1783,7 @@
         if (siblings && !hasNameInTemplate) note.push('兄弟姊妹共用的 LINE，訊息裡最好寫孩子姓名');
         var okToSend = !dup && !badName && (msg.text.trim() || photos.length) && msg.text.length <= 4900 && !msg.missing.length && !msg.unknown.length && c.friend !== false;
         item.contacts.push({ contactId: c.contactId, nick: nick, unread: !!(chat && chat.read === false), note: note.join('、'),
-          checked: !!okToSend, pending: !!(ambiguous && okToSend), notFriend: c.friend === false });
+          checked: !!okToSend && !pick, pending: !!(ambiguous && okToSend && !pick), notFriend: c.friend === false });
         await sleep(120);
       }
       out.push(item);
@@ -2149,6 +2154,11 @@
     if (pend.length) {
       h = '<div class="lg-box" style="border:1px solid #ffb74d;background:#fff8e1"><b class="lg-warn">提醒：待確認 ' + pend.length + ' 個 LINE</b>（名稱前面不一樣，可能不是同一家人，<b>已先幫你勾選</b>；不是的話在下面取消勾選）：' +
         '<div style="max-height:120px;overflow:auto;margin:4px 0">' + pend.map(esc).join('<br>') + '</div></div>' + h;
+    }
+    /* 指定要自己選 LINE 的學生：最上面紅框提醒 */
+    var mp = items.filter(function (it) { return it.mustPick; }).map(function (it) { return it.student; });
+    if (mp.length) {
+      h = '<div class="lg-box" style="border:2px solid #c62828;background:#fde7e9"><b class="lg-red">⚠ 請操作人員自己選：' + esc(mp.join('、')) + '</b>（有好幾個 LINE，都先不勾；請在下面勾選要發給哪一個）</div>' + h;
     }
     /* 姓名有問號、訊息裡用後台名稱補字的，提醒確認（補錯字會直接發給家長） */
     var qn = items.filter(function (it) { return it.realName; }).map(function (it) { return it.student + ' → ' + it.realName; });
