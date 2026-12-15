@@ -1467,7 +1467,7 @@
      不把「?」當成任何字、不猜真名、訊息裡也不換字。下面用到 hasQ 的「猜字」程式都不會再跑。 */
   function hasQ(n) { return false; }
   /* 管理者指定「一定要操作人員自己選 LINE」的學生（存的是姓名的雜湊碼，程式裡不放姓名）：所有 LINE 都先不勾 */
-  var MUST_PICK = ['1krrhvx'];
+  var MUST_PICK = ['1krrhvx', '1p3ys7y'];
   function mustPick(n) { var x = 0x811c9dc5; for (var i = 0; i < n.length; i++) { x ^= n.charCodeAt(i); x = Math.imul(x, 16777619) >>> 0; } return MUST_PICK.indexOf(x.toString(36)) >= 0; }
   /* 半形「?」和全形「？」當成一樣（字數一樣，位置不會跑掉） */
   function qn(s) { return String(s).replace(/？/g, '?'); }
@@ -1732,6 +1732,13 @@
       var key = msg.text + (photos.length ? '|照片:' + photos.map(function (f) { return f.name + '/' + f.size; }).join(',') + '|' + state.porder : '');
       var item ={ student: n, row: rec.__row, text: msg.text, photos: photos, key: key, missing: msg.missing, unknown: msg.unknown, contacts: [], warn: [], block: '' };
       var list;
+      /* 指定要自己選的學生：名單上夾了年級（例如「姓＋國一＋名」），用真名去找 LINE、訊息裡也用真名 */
+      var orig = n, pickN = mustPick(n);
+      if (pickN) n = n.replace(/^(.)[國高小][一二三四五六](..)$/, '$1$2');
+      if (n !== orig && msg.text.indexOf(orig) >= 0) {
+        msg.text = msg.text.split(orig).join(n); item.text = msg.text;
+        key = key.split(orig).join(n); item.key = key; item.realName = n;
+      }
       try { list = await searchName(n); } catch (e) { item.block = '搜尋失敗：' + e.message; out.push(item); continue; }
       var mine = list.filter(function (c) { return nameMatch(displayName(c), n) && !c.spam; });
       var others = list.filter(function (c) { return !nameMatch(displayName(c), n) && !c.spam; });
@@ -1765,7 +1772,7 @@
       }
       var ambiguous = Object.keys(prefixes).length > 1;
       if (ambiguous) item.warn.push('找到的 LINE 看起來不是同一家人（名稱前面不一樣），請確認後再勾');
-      var pick = mustPick(n) && mine.length > 0;
+      var pick = pickN && mine.length > 0;
       if (pick) { item.mustPick = true; item.warn.push('這位有好幾個 LINE，請操作人員自己勾選要發給哪一個（都先不勾）'); }
       if (others.length) item.warn.push('另有 ' + others.length + ' 個 LINE 只有本名相符，已排除');
       if (msg.missing.length) item.warn.push('「' + msg.missing.join('、') + '」是空的，這位不會發');
