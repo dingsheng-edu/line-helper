@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.69', VERSION_DATE = '2026/12/15';
+  var VERSION = '1.70', VERSION_DATE = '2026/12/16';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -2384,7 +2384,16 @@
       (jobs[0].it.photos && jobs[0].it.photos.length ? '每位：' + (jobs[0].it.text.trim() ? '文字＋' : '') + jobs[0].it.photos.length + ' 張照片\n' : '') + '送出後無法收回。\n\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, !!resendJobs);
     if (!ans) return;
     if (OLHX && (!resendJobs || !state.task || state.task.closed)) {
-      if (!resendJobs) { state.task = OLHX.newTask('通知', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null; }
+      if (!resendJobs) {
+        state.task = OLHX.newTask('通知', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null;
+        /* 發不出去的原因也記到總表：找不到 LINE ／ 只有非好友（沒加入或已封鎖） */
+        var nf = 0, nfr = 0;
+        state.items.forEach(function (it) {
+          if (it.block === '找不到 LINE') nf++;
+          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr++;
+        });
+        state.task.notFound = nf; state.task.notFriend = nfr;
+      }
       else if (state.task) state.task.closed = false;
     }
     state.limit = false; state.auth = false;
@@ -3758,7 +3767,16 @@
       '補考／輔導：' + (state.rtq === 'yes' ? '要（' + nRt + ' 位）' : '不要') + '\n送出後無法收回。\n\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, !!resendJobs);
     if (!ans) return;
     if (OLHX && (!resendJobs || !state.task || state.task.closed)) {
-      if (!resendJobs) { state.task = OLHX.newTask('成績', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null; }
+      if (!resendJobs) {
+        state.task = OLHX.newTask('成績', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null;
+        /* 發不出去的原因也記到總表：找不到 LINE ／ 只有非好友（沒加入或已封鎖） */
+        var nf = 0, nfr = 0;
+        state.items.forEach(function (it) {
+          if (it.block === '找不到 LINE') nf++;
+          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr++;
+        });
+        state.task.notFound = nf; state.task.notFriend = nfr;
+      }
       else if (state.task) state.task.closed = false;
     }
     state.limit = false; state.auth = false;
