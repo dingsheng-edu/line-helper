@@ -2387,12 +2387,13 @@
       if (!resendJobs) {
         state.task = OLHX.newTask('通知', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null;
         /* 發不出去的原因也記到總表：找不到 LINE ／ 只有非好友（沒加入或已封鎖） */
-        var nf = 0, nfr = 0;
+        var nf = [], nfr = [];
         state.items.forEach(function (it) {
-          if (it.block === '找不到 LINE') nf++;
-          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr++;
+          if (it.block === '找不到 LINE') nf.push(it.student);
+          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr.push(it.student);
         });
-        state.task.notFound = nf; state.task.notFriend = nfr;
+        state.task.notFound = nf.length; state.task.notFriend = nfr.length;
+        state.task.notFoundNames = nf.join('、'); state.task.notFriendNames = nfr.join('、');
       }
       else if (state.task) state.task.closed = false;
     }
@@ -3770,12 +3771,13 @@
       if (!resendJobs) {
         state.task = OLHX.newTask('成績', $('.lg-task').value.trim() || '（未命名）', jobs.length); state.pendingId = null;
         /* 發不出去的原因也記到總表：找不到 LINE ／ 只有非好友（沒加入或已封鎖） */
-        var nf = 0, nfr = 0;
+        var nf = [], nfr = [];
         state.items.forEach(function (it) {
-          if (it.block === '找不到 LINE') nf++;
-          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr++;
+          if (it.block === '找不到 LINE') nf.push(it.student);
+          else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr.push(it.student);
         });
-        state.task.notFound = nf; state.task.notFriend = nfr;
+        state.task.notFound = nf.length; state.task.notFriend = nfr.length;
+        state.task.notFoundNames = nf.join('、'); state.task.notFriendNames = nfr.join('、');
       }
       else if (state.task) state.task.closed = false;
     }
