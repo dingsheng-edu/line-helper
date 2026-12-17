@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.72', VERSION_DATE = '2026/12/17';
+  var VERSION = '1.73', VERSION_DATE = '2026/12/17';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -351,7 +351,7 @@
        o = { jobs:[{it,c}], at, type, name, out, prog, stillThere(job)→Promise<bool>, setBusy(bool), extra }
        內部用 o.all（整批）、o.task、o.batch 接著補預約。 */
     schedRun: async function (o) {
-      var O = OLH, at = o.at, jobs = o.jobs, WAITS = [15000, 30000, 60000], GAP = 3000, stop = false, halt = '';
+      var O = OLH, at = o.at, jobs = o.jobs, WAITS = [15000, 30000, 60000, 120000, 180000], GAP = 3000, stop = false, halt = '';
       function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
       if (!o.all) o.all = jobs.slice();
       if (!o.task) { o.task = O.newTask(o.type, o.name + '（預約）', jobs.length); if (o.extra) for (var ek in o.extra) o.task[ek] = o.extra[ek]; }
@@ -412,7 +412,7 @@
           try { res = await attempt(j); }
           catch (e) { res = /429/.test(e.message) ? { wait: true } : { r: '預約失敗（' + e.message + '）', again: true }; }
           if (!res.wait || tries >= WAITS.length || stop) break;
-          for (var w = WAITS[tries] / 1000; w > 0 && !stop; w--) { bar('建立預約中', i, jobs.length, 'LINE 說太快了，等 ' + w + ' 秒自動再試，不用按任何按鈕…'); await sleep(1000); }
+          for (var w = WAITS[tries] / 1000; w > 0 && !stop; w--) { bar('建立預約中', i, jobs.length, 'LINE 說太快了，等 ' + w + ' 秒自動再試（第 ' + (tries + 1) + ' / ' + WAITS.length + ' 次），不用按任何按鈕…'); await sleep(1000); }
           tries++;
         }
         if (res.ok) {
@@ -437,7 +437,9 @@
       batch.total = all.length;
       task.ok = ok; task.notOk = task.fail = all.length - ok;
       task.status = '已預約 ' + O.fmtAt(at) + (ok < all.length ? '（' + (all.length - ok) + ' 則沒預約到）' : ''); task.closed = true; O.saveTask(task);
-      if (ok) O.schedSave(batch);
+      /* 沒預約到的也記在這台電腦（關掉小幫手後，📅 預約清單 還看得到名單、可以複製去立即補發） */
+      batch.missed = all.filter(function (x) { return !/^已預約/.test(x.c.result); }).map(function (x) { return { student: x.it.student, nick: x.c.nick, why: x.c.result }; });
+      if (ok || batch.missed.length) O.schedSave(batch);
       o.setBusy(false);
       var rows = all.map(function (x) {
         var good = /^已預約/.test(x.c.result);
@@ -445,15 +447,25 @@
       }).join('');
       out.innerHTML = '<div class="lg-done ' + (ok === all.length ? 'lg-done-ok' : 'lg-done-bad') + '">📅 已預約 ' + ok + ' / ' + all.length + ' 則，' +
         O.fmtAt(at) + ' 由 LINE 自動送出' + (ok < all.length ? '<div style="font-size:13px;font-weight:normal">沒預約到的請看下面的原因。</div>' : '') +
-        (again.length ? '<div style="margin:6px 0"><button class="lg-btn lg-sch-again" style="background:#e65100">🔁 重新預約沒成功的（' + again.length + ' 則）</button></div>' : '') +
+        (again.length ? '<div style="margin:6px 0">' + (at > Date.now() + 3 * 60000 ? '<button class="lg-btn lg-sch-again" style="background:#e65100">🔁 重新預約沒成功的（' + again.length + ' 則）</button> ' : '') +
+          (o.sendNow ? '<button class="lg-btn lg-sch-now" style="background:#c62828">📨 沒成功的改成立即發送（' + again.length + ' 則）</button>' : '') + '</div>' : '') +
         '<div style="font-size:13px;font-weight:normal">要查看或取消：⚙ →「📅 預約清單」。</div></div>' +
         '<table><tr><th style="width:84px">學生</th><th>發給</th><th style="width:44%">結果</th></tr>' + rows + '</table>';
       o.prog.textContent = '預約完成：' + ok + ' / ' + all.length + ' 則' + (again.length ? '；還有 ' + again.length + ' 則可以按「重新預約沒成功的」。' : '。');
       var ab = out.querySelector('.lg-sch-again');
       if (ab) ab.onclick = function () {
-        if (at < Date.now() + 3 * 60000) { alert('預約時間（' + O.fmtAt(at) + '）快到了，來不及再補預約。\n沒預約到的請改用「立即發送」，或重新選一個時間預約。'); return; }
+        if (at < Date.now() + 3 * 60000) { alert('預約時間（' + O.fmtAt(at) + '）快到了或已經過了，來不及再補預約。\n請按旁邊的「📨 沒成功的改成立即發送」。'); return; }
         if (!confirm('要重新預約沒成功的 ' + again.length + ' 則嗎？\n時間一樣是 ' + O.fmtAt(at) + '。')) return;
         o.jobs = again; OLH.schedRun(o);
+      };
+      /* 超過預約時間也能補：沒預約到的直接用立即發送（2026/12/17 81 則有 31 則沒預約到，過了時間不能補） */
+      var nb = out.querySelector('.lg-sch-now');
+      if (nb) nb.onclick = function () {
+        var left2 = all.filter(function (x) { return x.c.again; });
+        if (!left2.length) return;
+        if (at > Date.now() && !confirm('預約時間（' + O.fmtAt(at) + '）還沒到。\n沒預約到的 ' + left2.length + ' 則要「現在就發送」嗎？（已預約的那些還是會在預約時間送出）')) return;
+        left2.forEach(function (x) { x.c.again = false; });
+        o.sendNow(left2);
       };
       out.firstChild.scrollIntoView({ block: 'nearest' });
     },
@@ -539,6 +551,8 @@
         return '<div style="border:1px solid #ddd;border-radius:8px;padding:6px 8px;margin-top:6px">' +
           '<b>' + escH(b.name) + '</b>（' + escH(b.type) + '）　預約：<b style="color:#1565c0">' + escH(OLH.fmtAt(b.at)) + '</b>　共 ' + b.items.length + ' 則' +
           (b.cancelled ? '　<span style="color:#999">已取消</span>' : past ? '　<span style="color:#2e7d32">時間已到</span>' : '　<span style="color:#e65100">等待中</span>') +
+          (b.missed && b.missed.length ? '<div style="font-size:13px;color:#c62828;margin:4px 0">⚠ 沒預約到 ' + b.missed.length + ' 則：' + escH(b.missed.map(function (m) { return m.student; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).join('、')) +
+            '　<button class="olh-sbtn olh-sch-copy" data-id="' + escH(b.id) + '">📋 複製這些學生姓名</button><br><span style="color:#777">（複製後貼到「批次發訊息」的名單，用「立即發送」補發）</span></div>' : '') +
           '<div class="olh-sch-st" data-id="' + escH(b.id) + '" style="font-size:12px;color:#555"></div>' +
           '<button class="olh-sbtn olh-sch-check" data-id="' + escH(b.id) + '">查看狀態</button> ' +
           (!b.cancelled && !past ? '<button class="olh-sbtn olh-sch-cancel" data-id="' + escH(b.id) + '" style="color:#c62828;border-color:#c62828">取消這批預約</button>' : '') + '</div>';
@@ -553,6 +567,12 @@
           try { var l = await OLH.schedList(b.items[i].chatId); if (l.some(function (x) { return x.scheduledMessageId === b.items[i].smid; })) wait++; else gone++; } catch (e) { err++; }
         }
         st.textContent = '還在等待送出 ' + wait + ' 則；' + (Date.now() > b.at ? '已送出 ' : '已不在清單（可能被取消） ') + gone + ' 則' + (err ? '；查不到 ' + err + ' 則' : '');
+      };
+    });
+    v.querySelectorAll('.olh-sch-copy').forEach(function (btn) {
+      btn.onclick = async function () {
+        var b = batchOf(btn), s = b.missed.map(function (m) { return m.student; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join('\n');
+        try { await navigator.clipboard.writeText(s); btn.textContent = '✔ 已複製'; } catch (e) { prompt('請按 Ctrl+C 複製：', s.replace(/\n/g, ' ')); }
       };
     });
     v.querySelectorAll('.olh-sch-cancel').forEach(function (btn) {
@@ -2621,7 +2641,9 @@
         if (!byStudent[sn]) { var m = {}; (await searchBoth(j.it.searchName || sn, sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
         return !!byStudent[sn][j.c.contactId];
       },
-      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); }
+      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); },
+      /* 沒預約到的（包括已經過了預約時間）→ 改成立即發送，記成一筆新的發送紀錄 */
+      sendNow: function (js) { if (OLHX) state.task = OLHX.newTask('通知', ($('.lg-task').value.trim() || '（未命名）') + '（預約沒成功，立即補發）', js.length); doSend(js); }
     });
   }
 
@@ -4072,7 +4094,9 @@
         if (!byStudent[sn]) { var m = {}; (await searchName(sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
         return !!byStudent[sn][j.c.contactId];
       },
-      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); }
+      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); },
+      /* 沒預約到的（包括已經過了預約時間）→ 改成立即發送，記成一筆新的發送紀錄 */
+      sendNow: function (js) { if (OLHX) state.task = OLHX.newTask('成績', ($('.lg-task').value.trim() || '（未命名）') + '（預約沒成功，立即補發）', js.length); doSend(js); }
     });
   }
 
