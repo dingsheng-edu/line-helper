@@ -345,6 +345,118 @@
     schedSave: function (batch) { var l = jget(SCHED_KEY, []).filter(function (b) { return b.id !== batch.id; }); l.push(batch); jset(SCHED_KEY, l.slice(-200)); },
     schedBatches: function () { return jget(SCHED_KEY, []); },
     fmtAt: function (at) { var d = new Date(at); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + '日一二三四五六'.charAt(d.getDay()) + ') ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); },
+    /* 建立一批預約（發訊息、發成績共用；2026/12/17 補強，可以一次預約 80～100 則）：
+       每則間隔 3 秒（跟立即發送一樣）、有進度條和停止按鈕；LINE 說太快（429）就等 15、30、60 秒再試；
+       還是被擋就把剩下的保留，最後出現「重新預約沒成功的」按鈕（同一個時間、記在同一筆紀錄）。
+       o = { jobs:[{it,c}], at, type, name, out, prog, stillThere(job)→Promise<bool>, setBusy(bool), extra }
+       內部用 o.all（整批）、o.task、o.batch 接著補預約。 */
+    schedRun: async function (o) {
+      var O = OLH, at = o.at, jobs = o.jobs, WAITS = [15000, 30000, 60000], GAP = 3000, stop = false, halt = '';
+      function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+      if (!o.all) o.all = jobs.slice();
+      if (!o.task) { o.task = O.newTask(o.type, o.name + '（預約）', jobs.length); if (o.extra) for (var ek in o.extra) o.task[ek] = o.extra[ek]; }
+      if (!o.batch) o.batch = { id: o.task.id, taskId: o.task.id, name: o.task.name, type: o.type, at: at, created: Date.now(), items: [] };
+      var task = o.task, batch = o.batch, out = o.out;
+      o.setBusy(true);
+      var sb = document.createElement('div');
+      sb.className = 'lg-sendbox';
+      sb.innerHTML = '<b class="lg-sb-t"></b><div class="lg-bar"><i></i><span></span></div><div class="lg-sb-s lg-muted"></div>' +
+        '<button class="lg-btn lg-sec lg-sb-stop" style="color:#c62828;border-color:#c62828">停止建立預約</button>';
+      out.insertBefore(sb, out.firstChild);
+      sb.scrollIntoView({ block: 'nearest' });
+      var stopB = sb.querySelector('.lg-sb-stop');
+      stopB.disabled = false;
+      stopB.onclick = function () { stop = true; this.disabled = true; this.textContent = '停止中…（這一則做完就停）'; };
+      function bar(title, i, n, sub) {
+        var p = n ? Math.round(i / n * 100) : 0;
+        sb.querySelector('.lg-sb-t').textContent = title;
+        sb.querySelector('.lg-bar i').style.width = p + '%';
+        sb.querySelector('.lg-bar span').textContent = p + '%（' + i + ' / ' + n + '）';
+        sb.querySelector('.lg-sb-s').textContent = sub || '';
+        o.prog.textContent = title + ' ' + i + ' / ' + n + (sub ? '：' + sub : '');
+      }
+      function left(i) { var m = Math.ceil((jobs.length - i) * 4 / 60); return m > 1 ? '，預估還要約 ' + m + ' 分鐘（請不要關掉小幫手）' : ''; }
+      /* 這個帳號另一個分頁正在發 → 先排隊（同時發會被 LINE 擋） */
+      for (var w0 = O.otherSending(); w0 && !stop; w0 = O.otherSending()) {
+        bar('排隊中', 0, jobs.length, '這個帳號另一個分頁正在發「' + w0.name + '」，同時做會被 LINE 擋。等它發完會自動開始…');
+        await sleep(3000);
+      }
+      var busyNow = true;
+      O.beginSend(task.name, function () { return jobs.filter(function (j) { return !j.c.result; }).length; }, function () { return busyNow; });
+      jobs.forEach(function (j) { j.c.result = ''; });
+      /* 做一則：回傳 {ok:id} 已預約、{wait:true} 被 LINE 擋、{r:原因, again:可不可以再補預約} */
+      async function attempt(j) {
+        var it = j.it, c = j.c;
+        if (!String(it.text || '').trim()) return { r: '略過：沒有文字（預約只能發文字）' };
+        if (!(await o.stillThere(j))) return { r: '失敗：找不到這個 LINE（沒預約）' };
+        var exist = await O.schedList(c.contactId);
+        if (exist.length) {
+          /* 上一次送出時連線出錯、其實已經建好了 → 算這次的，不重複預約 */
+          var mine = c.tried && exist.filter(function (x) { return x.scheduledAt === at; })[0];
+          if (mine) return { ok: mine.scheduledMessageId };
+          return { r: '略過：這個聊天室已經有一則預約（' + O.fmtAt(exist[0].scheduledAt) + '），LINE 一個聊天室只能預約一則' };
+        }
+        c.tried = true;
+        var r = await O.schedCreate(c.contactId, it.text, at);
+        if (r.status >= 200 && r.status < 300 && r.id) return { ok: r.id };
+        if (r.status === 429) return { wait: true };
+        if (r.status === 401) return { r: '還沒預約：LINE 後台登入可能過期（已保留）', again: true, halt: 'auth' };
+        return { r: '預約失敗（代碼 ' + r.status + (r.code ? '：' + r.code : '') + '）', again: true };
+      }
+      for (var i = 0; i < jobs.length; i++) {
+        var j = jobs[i], c = j.c, res = null, tries = 0;
+        if (stop) { c.result = '還沒預約（按了停止，已保留）'; c.again = true; continue; }
+        if (halt) { c.result = halt === 'auth' ? '還沒預約：LINE 後台登入可能過期（已保留）' : '還沒預約：LINE 說太快（已保留）'; c.again = true; continue; }
+        bar('建立預約中', i, jobs.length, j.it.student + ' → ' + c.nick + left(i));
+        while (true) {
+          try { res = await attempt(j); }
+          catch (e) { res = /429/.test(e.message) ? { wait: true } : { r: '預約失敗（' + e.message + '）', again: true }; }
+          if (!res.wait || tries >= WAITS.length || stop) break;
+          for (var w = WAITS[tries] / 1000; w > 0 && !stop; w--) { bar('建立預約中', i, jobs.length, 'LINE 說太快了，等 ' + w + ' 秒自動再試，不用按任何按鈕…'); await sleep(1000); }
+          tries++;
+        }
+        if (res.ok) {
+          c.smid = res.ok; c.result = '已預約'; c.again = false;
+          batch.items = batch.items.filter(function (x) { return x.chatId !== c.contactId; });
+          batch.items.push({ chatId: c.contactId, nick: c.nick, student: j.it.student, smid: res.ok }); O.schedSave(batch);
+        }
+        else if (res.wait) { c.result = stop ? '還沒預約（按了停止，已保留）' : '還沒預約：LINE 說太快（已保留）'; c.again = true; if (!stop) halt = 'busy'; }
+        else { c.result = res.r; c.again = !!res.again; if (res.halt) halt = res.halt; }
+        if (i < jobs.length - 1 && !stop && !halt) await sleep(GAP);
+      }
+      /* 確認：每個聊天室的 LINE 預約清單裡真的有 */
+      var mineJobs = jobs.filter(function (x) { return x.c.smid && /^已預約$/.test(x.c.result); });
+      for (var k = 0; k < mineJobs.length; k++) {
+        var cc = mineJobs[k].c;
+        bar('確認預約中', k + 1, mineJobs.length, '到 LINE 預約清單確認…');
+        try { var l = await O.schedList(cc.contactId); cc.result = l.some(function (x) { return x.scheduledMessageId === cc.smid; }) ? '已預約（✔ 已在 LINE 預約清單確認）' : '已送出預約，但清單裡查不到，請到聊天室確認'; } catch (e) { }
+        await sleep(300);
+      }
+      busyNow = false; O.endSend();
+      var all = o.all, ok = batch.items.length, again = all.filter(function (x) { return x.c.again; });
+      batch.total = all.length;
+      task.ok = ok; task.notOk = task.fail = all.length - ok;
+      task.status = '已預約 ' + O.fmtAt(at) + (ok < all.length ? '（' + (all.length - ok) + ' 則沒預約到）' : ''); task.closed = true; O.saveTask(task);
+      if (ok) O.schedSave(batch);
+      o.setBusy(false);
+      var rows = all.map(function (x) {
+        var good = /^已預約/.test(x.c.result);
+        return '<tr><td>' + escH(x.it.student) + '</td><td>' + escH(x.c.nick) + '</td><td style="color:' + (good ? '#2e7d32' : '#c62828') + ';font-weight:bold">' + escH(x.c.result) + '</td></tr>';
+      }).join('');
+      out.innerHTML = '<div class="lg-done ' + (ok === all.length ? 'lg-done-ok' : 'lg-done-bad') + '">📅 已預約 ' + ok + ' / ' + all.length + ' 則，' +
+        O.fmtAt(at) + ' 由 LINE 自動送出' + (ok < all.length ? '<div style="font-size:13px;font-weight:normal">沒預約到的請看下面的原因。</div>' : '') +
+        (again.length ? '<div style="margin:6px 0"><button class="lg-btn lg-sch-again" style="background:#e65100">🔁 重新預約沒成功的（' + again.length + ' 則）</button></div>' : '') +
+        '<div style="font-size:13px;font-weight:normal">要查看或取消：⚙ →「📅 預約清單」。</div></div>' +
+        '<table><tr><th style="width:84px">學生</th><th>發給</th><th style="width:44%">結果</th></tr>' + rows + '</table>';
+      o.prog.textContent = '預約完成：' + ok + ' / ' + all.length + ' 則' + (again.length ? '；還有 ' + again.length + ' 則可以按「重新預約沒成功的」。' : '。');
+      var ab = out.querySelector('.lg-sch-again');
+      if (ab) ab.onclick = function () {
+        if (at < Date.now() + 3 * 60000) { alert('預約時間（' + O.fmtAt(at) + '）快到了，來不及再補預約。\n沒預約到的請改用「立即發送」，或重新選一個時間預約。'); return; }
+        if (!confirm('要重新預約沒成功的 ' + again.length + ' 則嗎？\n時間一樣是 ' + O.fmtAt(at) + '。')) return;
+        o.jobs = again; OLH.schedRun(o);
+      };
+      out.firstChild.scrollIntoView({ block: 'nearest' });
+    },
     /* 同一個帳號同時只讓一個分頁發送（2026/11/23：同一台電腦 2 分鐘內開了 4 個上課提醒一起發，被 LINE 擋，75 則記成沒發）。
        正在發的分頁每 5 秒在這台電腦的瀏覽器留一次記號；其他分頁要發時看到記號就排隊，等它發完自動開始。
        分頁關掉或當掉，20 秒後記號就失效。（其他電腦同時發看不到） */
@@ -2477,52 +2589,29 @@
     var names = {}; jobs.forEach(function (j) { names[j.it.student] = 1; });
     var extra = jobs.some(function (j) { return j.it.photos && j.it.photos.length; });
     var ans = await askCount('帳號：' + $('.lg-bot').textContent + '\n即將「預約」' + jobs.length + ' 則訊息，給 ' + Object.keys(names).length + ' 位學生的家長。\n' +
-      '📅 預約時間：' + O.fmtAt(at) + '（到時候由 LINE 自動送出）\n' + (extra ? '⚠ 預約只能發文字：照片不會一起預約。\n' : '') +
+      '📅 預約時間：' + O.fmtAt(at) + '（到時候由 LINE 自動送出）\n' + (jobs.length > 15 ? '⏱ 建立預約大約要 ' + Math.ceil(jobs.length * 4 / 60) + ' 分鐘，過程中請不要關掉小幫手。\n' : '') + (extra ?'⚠ 預約只能發文字：照片不會一起預約。\n' : '') +
       '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, false, '確定預約');
     if (!ans) return;
-    state.busy = true;
-    panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = true; });
-    var task = O.newTask('通知', ($('.lg-task').value.trim() || '（未命名）') + '（預約）', jobs.length);
-    var batch = { id: task.id, taskId: task.id, name: task.name, type: '通知', at: at, created: Date.now(), items: [] };
+    /* 發不出去的原因也記到總表（跟立即發送一樣） */
+    var nf = [], nfr = [];
+    state.items.forEach(function (it) {
+      if (it.block === '找不到 LINE') nf.push(it.student);
+      else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr.push(it.student);
+    });
     var byStudent = {};
-    for (var i = 0; i < jobs.length; i++) {
-      var it = jobs[i].it, c = jobs[i].c;
-      $('.lg-prog').textContent = '建立預約 ' + (i + 1) + ' / ' + jobs.length + '：' + it.student + ' → ' + c.nick;
-      try {
-        if (!it.text.trim()) { c.result = '略過：沒有文字（預約只能發文字）'; continue; }
-        /* 建立前再查一次這個 LINE 還在、名稱沒變（用預覽時找 LINE 的同一個名字） */
-        var sn = it.searchName || it.student;
-        if (!byStudent[sn]) { byStudent[sn] = {}; (await searchName(sn)).forEach(function (x) { byStudent[sn][x.contactId] = displayName(x); }); }
-        if (!byStudent[sn][c.contactId]) { c.result = '失敗：找不到這個 LINE（沒預約）'; continue; }
-        var exist = await O.schedList(c.contactId);
-        if (exist.length) { c.result = '略過：這個聊天室已經有一則預約（' + O.fmtAt(exist[0].scheduledAt) + '），LINE 一個聊天室只能預約一則'; continue; }
-        var r = await O.schedCreate(c.contactId, it.text, at);
-        if (r.status >= 200 && r.status < 300 && r.id) { c.result = '已預約'; c.smid = r.id; batch.items.push({ chatId: c.contactId, nick: c.nick, student: it.student, smid: r.id }); O.schedSave(batch); }
-        else c.result = '預約失敗（代碼 ' + r.status + (r.code ? '：' + r.code : '') + '）';
-      } catch (e) { c.result = '預約失敗（' + e.message + '）'; }
-      await sleep(400);
-    }
-    /* 確認：每個聊天室的 LINE 預約清單裡真的有 */
-    for (var k = 0; k < jobs.length; k++) {
-      var cc = jobs[k].c; if (!cc.smid) continue;
-      $('.lg-prog').textContent = '確認預約 ' + (k + 1) + ' / ' + jobs.length;
-      try { var l = await O.schedList(cc.contactId); cc.result = l.some(function (x) { return x.scheduledMessageId === cc.smid; }) ? '已預約（✔ 已在 LINE 預約清單確認）' : '已送出預約，但清單裡查不到，請到聊天室確認'; } catch (e) { }
-    }
-    var ok = batch.items.length;
-    task.ok = ok; task.notOk = task.fail = jobs.length - ok; task.status = '已預約 ' + O.fmtAt(at); task.closed = true; O.saveTask(task);
-    if (ok) O.schedSave(batch);
-    state.busy = false;
-    panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = false; });
-    var rows = jobs.map(function (j) {
-      var good = /^已預約/.test(j.c.result);
-      return '<tr><td>' + esc(j.it.student) + '</td><td>' + esc(j.c.nick) + '</td><td style="color:' + (good ? '#2e7d32' : '#c62828') + ';font-weight:bold">' + esc(j.c.result) + '</td></tr>';
-    }).join('');
-    $('.lg-out').innerHTML = '<div class="lg-done ' + (ok === jobs.length ? 'lg-done-ok' : 'lg-done-bad') + '">📅 已預約 ' + ok + ' / ' + jobs.length + ' 則，' +
-      O.fmtAt(at) + ' 由 LINE 自動送出' + (ok < jobs.length ? '<div style="font-size:13px;font-weight:normal">沒預約到的請看下面的原因。</div>' : '') +
-      '<div style="font-size:13px;font-weight:normal">要查看或取消：⚙ →「📅 預約清單」。</div></div>' +
-      '<table><tr><th style="width:84px">學生</th><th>發給</th><th style="width:44%">結果</th></tr>' + rows + '</table>';
-    $('.lg-prog').textContent = '預約完成：' + ok + ' / ' + jobs.length + ' 則。';
-    $('.lg-out').firstChild.scrollIntoView({ block: 'nearest' });
+    /* 實際建立預約（每則 3 秒、被擋自動重試、可補預約）在 shell.js 的 OLH.schedRun，發訊息和發成績共用 */
+    await O.schedRun({
+      jobs: jobs, at: at, type: '通知', name: $('.lg-task').value.trim() || '（未命名）',
+      out: $('.lg-out'), prog: $('.lg-prog'),
+      extra: { notFound: nf.length, notFriend: nfr.length, notFoundNames: nf.join('、'), notFriendNames: nfr.join('、') },
+      /* 建立前再查一次這個 LINE 還在、名稱沒變（用預覽時找 LINE 的同一個名字） */
+      stillThere: async function (j) {
+        var sn = j.it.searchName || j.it.student;
+        if (!byStudent[sn]) { var m = {}; (await searchName(sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
+        return !!byStudent[sn][j.c.contactId];
+      },
+      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); }
+    });
   }
 
   async function doSend(resendJobs, resuming) {
@@ -3951,50 +4040,29 @@
     var names = {}; jobs.forEach(function (j) { names[j.it.student] = 1; });
     var ans = await askCount('帳號：' + $('.lg-bot').textContent + '\n即將「預約」' + jobs.length + ' 則訊息，給 ' + Object.keys(names).length + ' 位學生的家長。\n' +
       '📅 預約時間：' + O.fmtAt(at) + '（到時候由 LINE 自動送出）\n' +
+      (jobs.length > 15 ? '⏱ 建立預約大約要 ' + Math.ceil(jobs.length * 4 / 60) + ' 分鐘，過程中請不要關掉小幫手。\n' : '') +
       '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, false, '確定預約');
     if (!ans) return;
-    state.busy = true;
-    panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = true; });
-    var task = O.newTask('成績', ($('.lg-task').value.trim() || '（未命名）') + '（預約）', jobs.length);
-    var batch = { id: task.id, taskId: task.id, name: task.name, type: '成績', at: at, created: Date.now(), items: [] };
+    /* 發不出去的原因也記到總表（跟立即發送一樣） */
+    var nf = [], nfr = [];
+    state.items.forEach(function (it) {
+      if (it.block === '找不到 LINE') nf.push(it.student);
+      else if (!it.block && it.contacts.length && it.contacts.every(function (c) { return c.notFriend; })) nfr.push(it.student);
+    });
     var byStudent = {};
-    for (var i = 0; i < jobs.length; i++) {
-      var it = jobs[i].it, c = jobs[i].c;
-      $('.lg-prog').textContent = '建立預約 ' + (i + 1) + ' / ' + jobs.length + '：' + it.student + ' → ' + c.nick;
-      try {
-        if (!it.text.trim()) { c.result = '略過：沒有文字'; continue; }
-        /* 建立前再查一次這個 LINE 還在 */
-        if (!byStudent[it.student]) { byStudent[it.student] = {}; (await searchName(it.student)).forEach(function (x) { byStudent[it.student][x.contactId] = displayName(x); }); }
-        if (!byStudent[it.student][c.contactId]) { c.result = '失敗：找不到這個 LINE（沒預約）'; continue; }
-        var exist = await O.schedList(c.contactId);
-        if (exist.length) { c.result = '略過：這個聊天室已經有一則預約（' + O.fmtAt(exist[0].scheduledAt) + '），LINE 一個聊天室只能預約一則'; continue; }
-        var r = await O.schedCreate(c.contactId, it.text, at);
-        if (r.status >= 200 && r.status < 300 && r.id) { c.result = '已預約'; c.smid = r.id; batch.items.push({ chatId: c.contactId, nick: c.nick, student: it.student, smid: r.id }); O.schedSave(batch); }
-        else c.result = '預約失敗（代碼 ' + r.status + (r.code ? '：' + r.code : '') + '）';
-      } catch (e) { c.result = '預約失敗（' + e.message + '）'; }
-      await sleep(400);
-    }
-    /* 確認：每個聊天室的 LINE 預約清單裡真的有 */
-    for (var k = 0; k < jobs.length; k++) {
-      var cc = jobs[k].c; if (!cc.smid) continue;
-      $('.lg-prog').textContent = '確認預約 ' + (k + 1) + ' / ' + jobs.length;
-      try { var l = await O.schedList(cc.contactId); cc.result = l.some(function (x) { return x.scheduledMessageId === cc.smid; }) ? '已預約（✔ 已在 LINE 預約清單確認）' : '已送出預約，但清單裡查不到，請到聊天室確認'; } catch (e) { }
-    }
-    var ok = batch.items.length;
-    task.ok = ok; task.notOk = task.fail = jobs.length - ok; task.status = '已預約 ' + O.fmtAt(at); task.closed = true; O.saveTask(task);
-    if (ok) O.schedSave(batch);
-    state.busy = false;
-    panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = false; });
-    var rows = jobs.map(function (j) {
-      var good = /^已預約/.test(j.c.result);
-      return '<tr><td>' + esc(j.it.student) + '</td><td>' + esc(j.c.nick) + '</td><td style="color:' + (good ? '#2e7d32' : '#c62828') + ';font-weight:bold">' + esc(j.c.result) + '</td></tr>';
-    }).join('');
-    $('.lg-out').innerHTML = '<div class="lg-done ' + (ok === jobs.length ? 'lg-done-ok' : 'lg-done-bad') + '">📅 已預約 ' + ok + ' / ' + jobs.length + ' 則，' +
-      O.fmtAt(at) + ' 由 LINE 自動送出' + (ok < jobs.length ? '<div style="font-size:13px;font-weight:normal">沒預約到的請看下面的原因。</div>' : '') +
-      '<div style="font-size:13px;font-weight:normal">要查看或取消：⚙ →「📅 預約清單」。</div></div>' +
-      '<table><tr><th style="width:84px">學生</th><th>發給</th><th style="width:44%">結果</th></tr>' + rows + '</table>';
-    $('.lg-prog').textContent = '預約完成：' + ok + ' / ' + jobs.length + ' 則。';
-    $('.lg-out').firstChild.scrollIntoView({ block: 'nearest' });
+    /* 實際建立預約（每則 3 秒、被擋自動重試、可補預約）在 shell.js 的 OLH.schedRun，發訊息和發成績共用 */
+    await O.schedRun({
+      jobs: jobs, at: at, type: '成績', name: $('.lg-task').value.trim() || '（未命名）',
+      out: $('.lg-out'), prog: $('.lg-prog'),
+      extra: { notFound: nf.length, notFriend: nfr.length, notFoundNames: nf.join('、'), notFriendNames: nfr.join('、') },
+      /* 建立前再查一次這個 LINE 還在 */
+      stillThere: async function (j) {
+        var sn = j.it.student;
+        if (!byStudent[sn]) { var m = {}; (await searchName(sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
+        return !!byStudent[sn][j.c.contactId];
+      },
+      setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); }
+    });
   }
 
   async function doSend(resendJobs, resuming) {
