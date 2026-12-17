@@ -2175,7 +2175,7 @@
         $('.lg-task').value = tn || (tpl.replace(/[\[\]【】\s]/g, '').slice(0, 12) || '照片通知');
       }
       state.items = await preview(table, tpl, prog); renderPreview();
-      $('.lg-prog').textContent = SEND_ENABLED ? '預覽完成。請逐一確認內容與勾選，沒問題再按「開始發送」。' : '預覽完成。';
+      $('.lg-prog').textContent = SEND_ENABLED ? '預覽完成。請逐一確認內容與勾選，沒問題再按「' + (whenMode() === 'later' ? '📅 建立預約' : '開始發送') + '」。' : '預覽完成。';
       if (SEND_ENABLED) $('.lg-send').disabled = false;
     } catch (e) { alert('預覽失敗：' + e.message); }
     state.busy = false; this.disabled = false;
@@ -2289,7 +2289,7 @@
 
   /* 發送前確認：在視窗裡輸入則數（不用瀏覽器的跳出視窗，有些瀏覽器會擋掉） */
   /* 確認框：第一次發送用原本的紅框（放在 ④ 下面）；重發／繼續發送用很明顯的大框（放在結果區最上面，④ 鎖住也按得到） */
-  function askCount(text, n, big) {
+  function askCount(text, n, big, okLabel) {
     return new Promise(function (resolve) {
       var old = panel.querySelector('.lg-ask'); if (old) old.parentNode.removeChild(old);
       var box = document.createElement('div');
@@ -2298,7 +2298,7 @@
         box.style.cssText = 'border:2px solid #c62828;background:#fff5f5;margin:8px 0';
         box.innerHTML = '<div style="white-space:pre-wrap;font-weight:bold">' + esc(text) + '</div>' +
           '<input type="number" class="lg-ask-n" style="width:90px;font-size:18px;padding:4px;margin-top:6px;border:2px solid #c62828;border-radius:6px"> ' +
-          '<button class="lg-btn lg-ask-ok" style="background:#c62828;border-color:#c62828">確定發送</button>' +
+          '<button class="lg-btn lg-ask-ok" style="background:#c62828;border-color:#c62828">' + (okLabel || '確定發送') + '</button>' +
           '<button class="lg-btn lg-sec lg-ask-no">取消</button><div class="lg-red lg-ask-err"></div>';
         var anchor = $('.lg-prog'); anchor.parentNode.insertBefore(box, anchor.nextSibling);
       } else {
@@ -2478,7 +2478,7 @@
     var extra = jobs.some(function (j) { return j.it.photos && j.it.photos.length; });
     var ans = await askCount('帳號：' + $('.lg-bot').textContent + '\n即將「預約」' + jobs.length + ' 則訊息，給 ' + Object.keys(names).length + ' 位學生的家長。\n' +
       '📅 預約時間：' + O.fmtAt(at) + '（到時候由 LINE 自動送出）\n' + (extra ? '⚠ 預約只能發文字：照片不會一起預約。\n' : '') +
-      '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length);
+      '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, false, '確定預約');
     if (!ans) return;
     state.busy = true;
     panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = true; });
@@ -3640,7 +3640,7 @@
       }
       $('.lg-task').value = (cls || (t.examName || '').replace(/^\d{3,4}\s*/, '') || '') + (/(小考|考試|成績)$/.test(cls || '') ? '' : '小考成績');
       state.items = await preview({ headers: t.headers, nameHeader: t.nameHeader, records: sorted, scoreKey: sk }, tpl, prog); renderPreview();
-      $('.lg-prog').textContent = SEND_ENABLED ? '預覽完成。請逐一確認內容與勾選，沒問題再按「開始發送」。' : '預覽完成。';
+      $('.lg-prog').textContent = SEND_ENABLED ? '預覽完成。請逐一確認內容與勾選，沒問題再按「' + (whenMode() === 'later' ? '📅 建立預約' : '開始發送') + '」。' : '預覽完成。';
       if (SEND_ENABLED) $('.lg-send').disabled = false;
     } catch (e) { alert('預覽失敗：' + e.message); }
     state.busy = false; this.disabled = false;
@@ -3760,7 +3760,7 @@
 
   /* 發送前確認：在視窗裡輸入則數（不用瀏覽器的跳出視窗，有些瀏覽器會擋掉） */
   /* 確認框：第一次發送用原本的紅框（放在 ④ 下面）；重發／繼續發送用很明顯的大框（放在結果區最上面，④ 鎖住也按得到） */
-  function askCount(text, n, big) {
+  function askCount(text, n, big, okLabel) {
     return new Promise(function (resolve) {
       var old = panel.querySelector('.lg-ask'); if (old) old.parentNode.removeChild(old);
       var box = document.createElement('div');
@@ -3769,7 +3769,7 @@
         box.style.cssText = 'border:2px solid #c62828;background:#fff5f5;margin:8px 0';
         box.innerHTML = '<div style="white-space:pre-wrap;font-weight:bold">' + esc(text) + '</div>' +
           '<input type="number" class="lg-ask-n" style="width:90px;font-size:18px;padding:4px;margin-top:6px;border:2px solid #c62828;border-radius:6px"> ' +
-          '<button class="lg-btn lg-ask-ok" style="background:#c62828;border-color:#c62828">確定發送</button>' +
+          '<button class="lg-btn lg-ask-ok" style="background:#c62828;border-color:#c62828">' + (okLabel || '確定發送') + '</button>' +
           '<button class="lg-btn lg-sec lg-ask-no">取消</button><div class="lg-red lg-ask-err"></div>';
         var anchor = $('.lg-prog'); anchor.parentNode.insertBefore(box, anchor.nextSibling);
       } else {
@@ -3951,7 +3951,7 @@
     var names = {}; jobs.forEach(function (j) { names[j.it.student] = 1; });
     var ans = await askCount('帳號：' + $('.lg-bot').textContent + '\n即將「預約」' + jobs.length + ' 則訊息，給 ' + Object.keys(names).length + ' 位學生的家長。\n' +
       '📅 預約時間：' + O.fmtAt(at) + '（到時候由 LINE 自動送出）\n' +
-      '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length);
+      '\n請在下面輸入數字 ' + jobs.length + ' 確認：', jobs.length, false, '確定預約');
     if (!ans) return;
     state.busy = true;
     panel.querySelectorAll('button.lg-btn').forEach(function (b) { b.disabled = true; });
