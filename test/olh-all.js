@@ -11,7 +11,7 @@
   /* 版本編號：每次改完要更新之前，先把這裡加一（例如 1.2 → 1.3），日期也改成今天，
      再執行 build_install_page.py，先 publish.py test 給管理者試用，確認沒問題才 publish.py release，
      並在「更新紀錄.txt」寫一行改了什麼。 */
-  var VERSION = '1.71', VERSION_DATE = '2026/12/17';
+  var VERSION = '1.72', VERSION_DATE = '2026/12/17';
 
   var SHELL_ID = 'olh-shell-2026';
   var botId = location.pathname.split('/')[1] || '';
@@ -1763,6 +1763,15 @@
     }
     return first;
   }
+  /* 用真名和名單上的寫法（夾了年級／學校）都找一次，合在一起（同一個 LINE 只留一個） */
+  async function searchBoth(n, orig) {
+    var list = await searchName(n);
+    if (orig && orig !== n) {
+      var seen = {}; list.forEach(function (c) { seen[c.contactId] = 1; });
+      (await searchName(orig)).forEach(function (c) { if (!seen[c.contactId]) { seen[c.contactId] = 1; list.push(c); } });
+    }
+    return list;
+  }
   async function searchName(n) {
     if (!hasQ(n)) {
       if (!/[?？]/.test(n)) return searchContacts(n);
@@ -1923,12 +1932,14 @@
         key = key.split(orig).join(n); item.key = key; item.realName = n;
       }
       item.searchName = n;
-      try { list = await searchName(n); } catch (e) { item.block = '搜尋失敗：' + e.message; out.push(item); continue; }
-      var mine = list.filter(function (c) { return nameMatch(displayName(c), n) && !c.spam; });
-      var others = list.filter(function (c) { return !nameMatch(displayName(c), n) && !c.spam; });
+      /* 名單上的寫法也要找：例如「118振聲魏國一宇澤媽媽」的 LINE 名稱就是夾了國一的（2026/12/17：只用真名找，這家人找不到） */
+      try { list = await searchBoth(n, orig); } catch (e) { item.block = '搜尋失敗：' + e.message; out.push(item); continue; }
+      var mt = function (nick) { return nameMatch(nick, n) || (n !== orig ? nameMatch(nick, orig) : null); };
+      var mine = list.filter(function (c) { return mt(displayName(c)) && !c.spam; });
+      var others = list.filter(function (c) { return !mt(displayName(c)) && !c.spam; });
       if (!mine.length) item.block = '找不到 LINE';
       var prefixes = {};
-      mine.forEach(function (c) { var nick = displayName(c); prefixes[nick.slice(0, nameMatch(nick, n).start == null ? nameMatch(nick, n).index : nameMatch(nick, n).start).replace(/\s/g, '')] = 1; });
+      mine.forEach(function (c) { var nick = displayName(c), m0 = mt(nick); prefixes[nick.slice(0, m0.start == null ? m0.index : m0.start).replace(/\s/g, '')] = 1; });
       /* 姓名有問號：訊息裡的姓名換成 LINE 後台名稱裡的字；對不出唯一的字就先不勾，不要把「?」發給家長 */
       var badName = false;
       if (hasQ(n) && mine.length) {
@@ -2606,8 +2617,8 @@
       extra: { notFound: nf.length, notFriend: nfr.length, notFoundNames: nf.join('、'), notFriendNames: nfr.join('、') },
       /* 建立前再查一次這個 LINE 還在、名稱沒變（用預覽時找 LINE 的同一個名字） */
       stillThere: async function (j) {
-        var sn = j.it.searchName || j.it.student;
-        if (!byStudent[sn]) { var m = {}; (await searchName(sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
+        var sn = j.it.student;
+        if (!byStudent[sn]) { var m = {}; (await searchBoth(j.it.searchName || sn, sn)).forEach(function (x) { m[x.contactId] = displayName(x); }); byStudent[sn] = m; }
         return !!byStudent[sn][j.c.contactId];
       },
       setBusy: function (b) { state.busy = b; panel.querySelectorAll('button.lg-btn').forEach(function (x) { x.disabled = b; }); }
@@ -2698,10 +2709,10 @@
       try {
         if (!byStudent[it.student]) {
           byStudent[it.student] = {};
-          (await searchName(it.student)).forEach(function (x) { byStudent[it.student][x.contactId] = displayName(x); });
+          (await searchBoth(it.searchName || it.student, it.student)).forEach(function (x) { byStudent[it.student][x.contactId] = displayName(x); });
         }
         var nowNick = byStudent[it.student][c.contactId];
-        if (!nowNick || !nameMatch(nowNick, it.student)) { c.result = '失敗：找不到這個 LINE（沒發）'; continue; }
+        if (!nowNick || !(nameMatch(nowNick, it.student) || (it.searchName && nameMatch(nowNick, it.searchName)))) { c.result = '失敗：找不到這個 LINE（沒發）'; continue; }
         if (alreadySent(c.contactId, it.key)) { c.result = '略過：24 小時內已發過一樣的內容'; continue; }
         /* 這一則要發的內容：文字＋照片；重發時只發還沒送到的部分 */
         if (!(resendJobs || again) || !c.parts) c.parts = buildParts(it);
