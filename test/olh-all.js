@@ -322,7 +322,7 @@
     resumers: {},
     showTab: function (k) { showTab(k); },
     /* 預約發送（v1.25 從封存搬回來，2026/12/17）：先只在測試版打開；管理者說可以上正式版，就把 sched 改成 true */
-    features: { sched: !!window.__olhTest },
+    features: { sched: true },   /* 預約發送：2026/12/17 管理者說「發布預約」，正式版也開 */
     /* ===== 預約發送（用 LINE 後台本身的「預約訊息」：LINE 伺服器準時送出，電腦關著也會送） =====
        限制：只能文字；時間要對齊 10 分鐘；最多 120 天後；每個聊天室同時只能有 1 則預約。 */
     SCHED_STEP: 600000, SCHED_MAX_DAYS: 120,
