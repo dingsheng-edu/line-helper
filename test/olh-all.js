@@ -465,6 +465,7 @@
         if (!left2.length) return;
         if (at > Date.now() && !confirm('預約時間（' + O.fmtAt(at) + '）還沒到。\n沒預約到的 ' + left2.length + ' 則要「現在就發送」嗎？（已預約的那些還是會在預約時間送出）')) return;
         left2.forEach(function (x) { x.c.again = false; });
+        batch.missedSent = Date.now(); O.schedSave(batch);
         o.sendNow(left2);
       };
       out.firstChild.scrollIntoView({ block: 'nearest' });
@@ -552,7 +553,7 @@
           '<b>' + escH(b.name) + '</b>（' + escH(b.type) + '）　預約：<b style="color:#1565c0">' + escH(OLH.fmtAt(b.at)) + '</b>　共 ' + b.items.length + ' 則' +
           (b.cancelled ? '　<span style="color:#999">已取消</span>' : past ? '　<span style="color:#2e7d32">時間已到</span>' : '　<span style="color:#e65100">等待中</span>') +
           (b.missed && b.missed.length ? '<div style="font-size:13px;color:#c62828;margin:4px 0">⚠ 沒預約到 ' + b.missed.length + ' 則：' + escH(b.missed.map(function (m) { return m.student; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).join('、')) +
-            '　<button class="olh-sbtn olh-sch-copy" data-id="' + escH(b.id) + '">📋 複製這些學生姓名</button><br><span style="color:#777">（複製後貼到「批次發訊息」的名單，用「立即發送」補發）</span></div>' : '') +
+            (b.missedSent ? '　<span style="color:#2e7d32">（' + escH(OLH.fmtAt(b.missedSent)) + ' 已改成立即發送）</span></div>' : '　<button class="olh-sbtn olh-sch-copy" data-id="' + escH(b.id) + '">📋 複製這些學生姓名</button><br><span style="color:#777">（複製後貼到「批次發訊息」的名單，用「立即發送」補發）</span></div>') : '') +
           '<div class="olh-sch-st" data-id="' + escH(b.id) + '" style="font-size:12px;color:#555"></div>' +
           '<button class="olh-sbtn olh-sch-check" data-id="' + escH(b.id) + '">查看狀態</button> ' +
           (!b.cancelled && !past ? '<button class="olh-sbtn olh-sch-cancel" data-id="' + escH(b.id) + '" style="color:#c62828;border-color:#c62828">取消這批預約</button>' : '') + '</div>';
@@ -2885,8 +2886,8 @@
       if (it.block) { notFound.push(it.student + '（' + it.block + '）'); return; }
       if (!sent.length) { unchecked.push(it.student); return; }
       sent.forEach(function (c, k) {
-        var cls = c.result === '成功' ? 'color:#2e7d32;font-weight:bold' : (c.result.indexOf('略過') === 0 || c.result.indexOf('已停止') === 0 ? 'color:#e65100' : 'color:#c62828;font-weight:bold');
-        if (c.result === '成功') ok++;
+        var cls = (c.result === '成功' || c.result.indexOf('已預約') === 0) ? 'color:#2e7d32;font-weight:bold' : (c.result.indexOf('略過') === 0 || c.result.indexOf('已停止') === 0 ? 'color:#e65100' : 'color:#c62828;font-weight:bold');
+        if (c.result === '成功' || c.result.indexOf('已預約') === 0) ok++;   /* 已預約的（預約沒成功、改立即補發時）不算失敗 */
         else if (c.result.indexOf('已停止') === 0) stopped++;
         else if (c.result.indexOf('略過') === 0) skipped.push(it.student + '：' + c.nick);
         else fail.push(it.student + '：' + c.nick + '（' + c.result + '）');
@@ -4293,8 +4294,8 @@
       if (it.block) { notFound.push(it.student + '（' + it.block + '）'); return; }
       if (!sent.length) { unchecked.push(it.student); return; }
       sent.forEach(function (c, k) {
-        var cls = c.result === '成功' ? 'color:#2e7d32;font-weight:bold' : (c.result.indexOf('略過') === 0 || c.result.indexOf('已停止') === 0 ? 'color:#e65100' : 'color:#c62828;font-weight:bold');
-        if (c.result === '成功') ok++;
+        var cls = (c.result === '成功' || c.result.indexOf('已預約') === 0) ? 'color:#2e7d32;font-weight:bold' : (c.result.indexOf('略過') === 0 || c.result.indexOf('已停止') === 0 ? 'color:#e65100' : 'color:#c62828;font-weight:bold');
+        if (c.result === '成功' || c.result.indexOf('已預約') === 0) ok++;   /* 已預約的（預約沒成功、改立即補發時）不算失敗 */
         else if (c.result.indexOf('已停止') === 0) stopped++;
         else if (c.result.indexOf('略過') === 0) skipped.push(it.student + '：' + c.nick);
         else fail.push(it.student + '：' + c.nick + '（' + c.result + '）');
